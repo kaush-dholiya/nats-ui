@@ -16,21 +16,24 @@ type ConnectRequest struct {
 type PublishRequest struct {
 	Subject string            `json:"subject"`
 	Payload string            `json:"payload"`
+	Format  string            `json:"format,omitempty"` // "text" (default) or "protobuf"
 	Headers map[string]string `json:"headers,omitempty"`
 }
 
 type RequestReplyRequest struct {
 	Subject string            `json:"subject"`
 	Payload string            `json:"payload"`
+	Format  string            `json:"format,omitempty"` // "text" (default) or "protobuf"
 	Headers map[string]string `json:"headers,omitempty"`
 	Timeout int               `json:"timeout"` // seconds, 0 = default 5s
 }
 
 type RequestReplyResponse struct {
-	Subject string            `json:"subject"`
-	Payload string            `json:"payload"`
-	Headers map[string]string `json:"headers,omitempty"`
-	Elapsed int64             `json:"elapsed"` // milliseconds
+	Subject       string            `json:"subject"`
+	Payload       string            `json:"payload"`
+	PayloadFormat string            `json:"payloadFormat"` // "text", "protobuf" (decoded to JSON) or "base64"
+	Headers       map[string]string `json:"headers,omitempty"`
+	Elapsed       int64             `json:"elapsed"` // milliseconds
 }
 
 type SubscribeRequest struct {

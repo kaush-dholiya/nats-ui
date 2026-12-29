@@ -1167,9 +1167,13 @@ func (b *Bridge) Publish(connectionID string, req models.PublishRequest) error {
 		return fmt.Errorf("not connected")
 	}
 
+	data, err := encodePayload(req.Payload, req.Format)
+	if err != nil {
+		return err
+	}
 	msg := &gonats.Msg{
 		Subject: req.Subject,
-		Data:    []byte(req.Payload),
+		Data:    data,
 	}
 
 	if len(req.Headers) > 0 {
@@ -1196,9 +1200,13 @@ func (b *Bridge) Request(connectionID string, req models.RequestReplyRequest) (*
 		timeout = 5 * time.Second
 	}
 
+	data, err := encodePayload(req.Payload, req.Format)
+	if err != nil {
+		return nil, err
+	}
 	msg := &gonats.Msg{
 		Subject: req.Subject,
-		Data:    []byte(req.Payload),
+		Data:    data,
 	}
 	if len(req.Headers) > 0 {
 		msg.Header = make(gonats.Header)
@@ -1214,10 +1222,12 @@ func (b *Bridge) Request(connectionID string, req models.RequestReplyRequest) (*
 	}
 	elapsed := time.Since(start).Milliseconds()
 
+	payload, payloadFormat := decodeReplyPayload(reply.Data, req.Format)
 	resp := &models.RequestReplyResponse{
-		Subject: reply.Subject,
-		Payload: string(reply.Data),
-		Elapsed: elapsed,
+		Subject:       reply.Subject,
+		Payload:       payload,
+		PayloadFormat: payloadFormat,
+		Elapsed:       elapsed,
 	}
 	if len(reply.Header) > 0 {
 		resp.Headers = make(map[string]string)

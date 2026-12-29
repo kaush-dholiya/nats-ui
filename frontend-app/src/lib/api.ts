@@ -1,4 +1,4 @@
-import type { Connection, ServerInfo, StreamInfo, StreamConfigRequest, StreamFullConfig, ContentFilter, MessageEnvelope, HealthInfo, ConsumerConfigRequest } from '../types'
+import type { Connection, ServerInfo, StreamInfo, StreamConfigRequest, StreamFullConfig, ContentFilter, MessageEnvelope, HealthInfo, ConsumerConfigRequest, PayloadFormat } from '../types'
 
 const BASE = '/api'
 let globalTimeout = 30
@@ -132,17 +132,17 @@ export const api = {
     req<void>(`/connections/${id}/kv/${bucket}`, { method: 'DELETE' }),
 
   // Publish
-  publish: (id: string, subject: string, payload: string, headers?: Record<string, string>) =>
+  publish: (id: string, subject: string, payload: string, headers?: Record<string, string>, format?: PayloadFormat) =>
     req<void>(`/connections/${id}/publish`, {
       method: 'POST',
-      body: JSON.stringify({ subject, payload, headers }),
+      body: JSON.stringify({ subject, payload, format, headers }),
     }),
 
   // Request/Reply
-  request: (id: string, subject: string, payload: string, timeout: number, headers?: Record<string, string>) =>
-    req<{ subject: string; payload: string; headers?: Record<string, string>; elapsed: number }>(
+  request: (id: string, subject: string, payload: string, timeout: number, headers?: Record<string, string>, format?: PayloadFormat) =>
+    req<{ subject: string; payload: string; payloadFormat?: 'text' | 'protobuf' | 'base64'; headers?: Record<string, string>; elapsed: number }>(
       `/connections/${id}/request`,
-      { method: 'POST', body: JSON.stringify({ subject, payload, headers, timeout }) },
+      { method: 'POST', body: JSON.stringify({ subject, payload, format, headers, timeout }) },
       timeout + 5,
     ),
 }

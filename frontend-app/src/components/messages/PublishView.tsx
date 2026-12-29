@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { Send, Plus, X, CheckCircle2, AlertCircle, ArrowLeftRight, Clock, Loader2 } from 'lucide-react'
 import { useStore } from '../../stores/appStore'
 import { api } from '../../lib/api'
+import type { PayloadFormat } from '../../types'
 
 type Mode = 'publish' | 'request'
 
@@ -18,6 +19,7 @@ export function PublishView() {
   }, [])
 
   const [payload, setPayload] = useState('{\n  \n}')
+  const [format, setFormat] = useState<PayloadFormat>('text')
   const [headers, setHeaders] = useState<{ key: string; value: string }[]>([])
   const [reqTimeout, setReqTimeout] = useState(5)
 
@@ -27,7 +29,7 @@ export function PublishView() {
   const [reqStatus, setReqStatus] = useState<'idle' | 'loading' | 'success' | 'error'>('idle')
   const [reqError, setReqError] = useState('')
   const [reply, setReply] = useState<{
-    subject: string; payload: string; headers?: Record<string, string>; elapsed: number
+    subject: string; payload: string; payloadFormat?: 'text' | 'protobuf' | 'base64'; headers?: Record<string, string>; elapsed: number
   } | null>(null)
 
   const addHeader = () => setHeaders([...headers, { key: '', value: '' }])
@@ -55,7 +57,7 @@ export function PublishView() {
     if (!session || !subject.trim()) return
     setPublishStatus('idle')
     try {
-      await api.publish(session.connectionId, subject, payload, buildHeaders())
+      await api.publish(session.connectionId, subject, payload, buildHeaders(), format)
       setPublishStatus('success')
       setTimeout(() => setPublishStatus('idle'), 2500)
     } catch (e: any) {
@@ -70,7 +72,7 @@ export function PublishView() {
     setReply(null)
     setReqError('')
     try {
-      const result = await api.request(session.connectionId, subject, payload, reqTimeout, buildHeaders())
+      const result = await api.request(session.connectionId, subject, payload, reqTimeout, buildHeaders(), format)
       setReply(result)
       setReqStatus('success')
     } catch (e: any) {
@@ -129,7 +131,24 @@ export function PublishView() {
 
         <div>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
-            <label style={labelStyle}>Payload</label>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+              <label style={{ ...labelStyle, marginBottom: 0 }}>Payload</label>
+              <div style={{
+                display: 'flex', borderRadius: '6px', overflow: 'hidden',
+                border: '1px solid var(--border)', background: 'var(--bg-elevated)',
+              }}>
+                {(['text', 'protobuf'] as PayloadFormat[]).map(f => (
+                  <button key={f} onClick={() => setFormat(f)} style={{
+                    padding: '3px 10px', fontSize: '11px', fontWeight: 500,
+                    background: format === f ? 'var(--accent)' : 'transparent',
+                    color: format === f ? '#fff' : 'var(--text-secondary)',
+                    border: 'none', cursor: 'pointer', fontFamily: 'var(--font-sans)',
+                  }}>
+                    {f === 'text' ? 'Text / JSON' : 'Protobuf'}
+                  </button>
+                ))}
+              </div>
+            </div>
             <button onClick={prettifyJson} style={{
               fontSize: '11px', color: 'var(--text-dim)', background: 'none',
               border: 'none', cursor: 'pointer', fontFamily: 'var(--font-sans)',
@@ -141,6 +160,13 @@ export function PublishView() {
             rows={10}
             style={{ ...inputStyle, fontFamily: 'var(--font-mono)', fontSize: '12px', resize: 'vertical', lineHeight: 1.6 }}
           />
+          {format === 'protobuf' && (
+            <p style={{ fontSize: '11px', color: 'var(--text-dim)', marginTop: '6px', lineHeight: 1.5 }}>
+              Enter a JSON object. Keys map to field numbers 1, 2, 3… in the order written (use <code>null</code> to skip a number).
+              Integers and booleans are sent as varints, decimals as double, strings as strings, objects as nested messages
+              and arrays as repeated fields.
+            </p>
+          )}
         </div>
 
         <div>
@@ -243,6 +269,11 @@ export function PublishView() {
                       background: 'var(--bg-surface)', padding: '1px 6px',
                       borderRadius: '4px', border: '1px solid var(--border-subtle)',
                     }}>{reply.subject}</span>
+                    {reply.payloadFormat && reply.payloadFormat !== 'text' && (
+                      <span style={{ fontSize: '10px', color: 'var(--text-dim)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
+                        {reply.payloadFormat === 'protobuf' ? 'protobuf (decoded by field number)' : 'binary (base64)'}
+                      </span>
+                    )}
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '4px', color: 'var(--text-dim)', fontSize: '11px' }}>
                     <Clock size={11} /> {reply.elapsed} ms
@@ -270,7 +301,7 @@ export function PublishView() {
                   maxHeight: '320px', overflowY: 'auto',
                 }}>
                   {reply.payload
-                    ? prettifyReplyJson(reply.payload)
+                    ? (reply.payloadFormat === 'base64' ? reply.payload : prettifyReplyJson(reply.payload))
                     : <span style={{ color: 'var(--text-dim)' }}>(empty payload)</span>}
                 </pre>
               </div>
