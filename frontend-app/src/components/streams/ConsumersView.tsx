@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   Users, RefreshCw, Search, Trash2, Layers, AlertCircle, Clock,
   X, MessageSquare, Play, Loader2, ChevronRight, ChevronDown, RotateCcw, CheckCircle2, Filter as FilterIcon,
@@ -7,6 +7,7 @@ import {
 import { useStore } from '../../stores/appStore'
 import { api } from '../../lib/api'
 import { ConsumerAdmin } from './ConsumerAdmin'
+import { BulkDeleteBar, SelectCheckbox } from './BulkDelete'
 import { exportMessages } from '../../lib/exportMessages'
 import type { MessageEnvelope } from '../../types'
 
@@ -25,6 +26,8 @@ interface Consumer {
   pausedUntil?: string
 }
 
+const consumerKey = (c: Consumer) => `${c.streamName}/${c.name}`
+
 export function ConsumersView() {
   const { session, streams, loadStreams } = useStore()
   const [admin, setAdmin] = useState<{ edit?: Consumer } | null>(null)
@@ -39,25 +42,33 @@ export function ConsumersView() {
   const [searchTimeout, setSearchTimeout] = useState<ReturnType<typeof setTimeout> | null>(null)
   const [deletingId, setDeletingId] = useState<string | null>(null)
   const [error, setError] = useState('')
+  const [checked, setChecked] = useState<Set<string>>(new Set())
+
+  // Identifies the newest request, so slower, older responses are ignored.
+  const latestLoad = useRef(0)
 
   const load = async (q: string, off: number) => {
     if (!session?.connectionId) return
+    const loadId = ++latestLoad.current
     setLoading(true)
     setError('')
     try {
       const result = await api.getConsumersPaginated(session.connectionId, off, limit, q)
+      if (loadId !== latestLoad.current) return
       setPaginatedData(result)
     } catch (e: any) {
+      if (loadId !== latestLoad.current) return
       setError(e.message)
       setPaginatedData({ consumers: [], total: 0, offset: off, limit })
     } finally {
-      setLoading(false)
+      if (loadId === latestLoad.current) setLoading(false)
     }
   }
 
   const handleSearch = (value: string) => {
     setSearch(value)
     setOffset(0)
+    setChecked(new Set())
     if (searchTimeout) clearTimeout(searchTimeout)
     setSearchTimeout(setTimeout(() => load(value, 0), 300))
   }
@@ -81,6 +92,7 @@ export function ConsumersView() {
     if (session?.connectionId) {
       setOffset(0)
       setSearch('')
+      setChecked(new Set())
       load('', 0)
       loadStreams()
     }
@@ -90,6 +102,21 @@ export function ConsumersView() {
   const total = paginatedData?.total ?? 0
   const currentPage = Math.floor(offset / limit) + 1
   const totalPages = Math.max(1, Math.ceil(total / limit))
+  // Only rows currently on screen can be bulk deleted.
+  const checkedConsumers = consumers.filter(c => checked.has(consumerKey(c)))
+  const allChecked = consumers.length > 0 && checkedConsumers.length === consumers.length
+
+  const toggleChecked = (key: string) => setChecked(prev => {
+    const next = new Set(prev)
+    if (!next.delete(key)) next.add(key)
+    return next
+  })
+
+  const goToOffset = (newOffset: number) => {
+    setOffset(newOffset)
+    setChecked(new Set())
+    load(search, newOffset)
+  }
 
   if (selected && session?.connectionId) {
     return (
@@ -162,6 +189,19 @@ export function ConsumersView() {
         </div>
       )}
 
+      <BulkDeleteBar
+        noun="consumer"
+        names={checkedConsumers.map(consumerKey)}
+        warning="Their delivery state will be permanently lost."
+        onDelete={() => api.deleteConsumers(
+          session?.connectionId || '',
+          checkedConsumers.map(({ streamName, name }) => ({ streamName, name })),
+        )}
+        // Step back if the deletion emptied the last page.
+        onDone={deleted => goToOffset(offset > 0 && offset >= total - deleted ? Math.max(0, offset - limit) : offset)}
+        onClear={() => setChecked(new Set())}
+      />
+
       <div style={{ flex: 1, overflow: 'auto', padding: '16px 28px 20px' }}>
         {(loading || !paginatedData) && consumers.length === 0 ? (
           <SkeletonGrid />
@@ -171,6 +211,14 @@ export function ConsumersView() {
           <>
             {/* Column headers */}
             <div style={{ display: 'flex', alignItems: 'center', padding: '0 14px', marginBottom: '4px' }}>
+              <ColHead style={{ width: '26px', flexShrink: 0 }}>
+                <SelectCheckbox
+                  checked={allChecked}
+                  indeterminate={checkedConsumers.length > 0 && !allChecked}
+                  onChange={() => setChecked(allChecked ? new Set() : new Set(consumers.map(consumerKey)))}
+                  label="Select all consumers on this page"
+                />
+              </ColHead>
               <ColHead style={{ flex: '2 1 180px' }}>Consumer</ColHead>
               <ColHead style={{ flex: '1 1 140px' }}>Stream</ColHead>
               <ColHead style={{ flex: '1 1 140px' }}>Filter Subject</ColHead>
@@ -188,6 +236,8 @@ export function ConsumersView() {
                 <ConsumerRow
                   key={`${c.streamName}/${c.name}`}
                   consumer={c}
+                  checked={checked.has(consumerKey(c))}
+                  onToggleChecked={() => toggleChecked(consumerKey(c))}
                   deleting={deletingId === `${c.streamName}/${c.name}`}
                   onSelect={() => setSelected(c)}
                   onDelete={() => handleDelete(c)}
@@ -200,10 +250,10 @@ export function ConsumersView() {
               <div style={{ marginTop: '16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '11px', color: 'var(--text-dim)' }}>
                 <span>Showing {offset + 1}&ndash;{Math.min(offset + limit, total)} of {total}</span>
                 <div style={{ display: 'flex', gap: '6px' }}>
-                  <PageBtn disabled={offset === 0} onClick={() => { const o = Math.max(0, offset - limit); setOffset(o); load(search, o) }}>
+                  <PageBtn disabled={offset === 0} onClick={() => goToOffset(Math.max(0, offset - limit))}>
                     Prev
                   </PageBtn>
-                  <PageBtn disabled={offset + limit >= total} onClick={() => { const o = offset + limit; setOffset(o); load(search, o) }}>
+                  <PageBtn disabled={offset + limit >= total} onClick={() => goToOffset(offset + limit)}>
                     Next
                   </PageBtn>
                 </div>
@@ -228,8 +278,8 @@ export function ConsumersView() {
   )
 }
 
-function ConsumerRow({ consumer: c, deleting, onSelect, onDelete, onEdit }: {
-  consumer: Consumer; deleting: boolean; onSelect: () => void; onDelete: () => void; onEdit: () => void
+function ConsumerRow({ consumer: c, checked, onToggleChecked, deleting, onSelect, onDelete, onEdit }: {
+  consumer: Consumer; checked: boolean; onToggleChecked: () => void; deleting: boolean; onSelect: () => void; onDelete: () => void; onEdit: () => void
 }) {
   const isPaused = !!c.pausedUntil
   const lag = c.ackPending
@@ -247,6 +297,10 @@ function ConsumerRow({ consumer: c, deleting, onSelect, onDelete, onEdit }: {
       onMouseEnter={e => (e.currentTarget.style.borderColor = 'var(--accent)')}
       onMouseLeave={e => (e.currentTarget.style.borderColor = 'var(--border)')}
     >
+      <div style={{ width: '26px', flexShrink: 0 }} onClick={e => e.stopPropagation()}>
+        <SelectCheckbox checked={checked} onChange={onToggleChecked} label={`Select consumer ${c.name}`} />
+      </div>
+
       {/* Name + deliver policy */}
       <div style={{ flex: '2 1 180px', minWidth: 0, paddingRight: '12px' }}>
         <div style={{

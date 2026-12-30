@@ -9,6 +9,7 @@ import { useStore } from '../../stores/appStore'
 import { api } from '../../lib/api'
 import { StreamAdmin } from './StreamAdmin'
 import { ConsumerAdmin } from './ConsumerAdmin'
+import { BulkDeleteBar, SelectCheckbox } from './BulkDelete'
 import { exportMessages } from '../../lib/exportMessages'
 import type { StreamInfo, MessageEnvelope, ContentFilter, FilterType } from '../../types'
 
@@ -36,6 +37,7 @@ export function StreamsView() {
   const [paginatedData, setPaginatedData] = useState<{ streams: StreamInfo[]; total: number; offset: number; limit: number } | null>(null)
   const [searchTimeout, setSearchTimeout] = useState<ReturnType<typeof setTimeout> | null>(null)
   const [admin, setAdmin] = useState<{ tab: 'create' | 'manage'; edit?: string } | null>(null)
+  const [checked, setChecked] = useState<Set<string>>(new Set())
 
   const loadPaginatedStreams = async (searchQuery: string, pageOffset: number) => {
     if (!session?.connectionId) return
@@ -55,6 +57,7 @@ export function StreamsView() {
   const handleSearch = (value: string) => {
     setSearch(value)
     setOffset(0)
+    setChecked(new Set())
     if (searchTimeout) clearTimeout(searchTimeout)
     const timeout = setTimeout(() => {
       loadPaginatedStreams(value, 0)
@@ -66,6 +69,7 @@ export function StreamsView() {
     const newOffset = offset + limit
     if (paginatedData && newOffset < paginatedData.total) {
       setOffset(newOffset)
+      setChecked(new Set())
       loadPaginatedStreams(search, newOffset)
     }
   }
@@ -73,6 +77,7 @@ export function StreamsView() {
   const handlePrevPage = () => {
     const newOffset = Math.max(0, offset - limit)
     setOffset(newOffset)
+    setChecked(new Set())
     loadPaginatedStreams(search, newOffset)
   }
 
@@ -80,6 +85,7 @@ export function StreamsView() {
     if (session?.connectionId) {
       setOffset(0)
       setSearch('')
+      setChecked(new Set())
       if (searchTimeout) clearTimeout(searchTimeout)
       loadPaginatedStreams('', 0)
     }
@@ -89,6 +95,23 @@ export function StreamsView() {
   const total = paginatedData?.total ?? 0
   const currentPage = Math.floor(offset / limit) + 1
   const totalPages = Math.ceil(total / limit)
+  // Only rows currently on screen can be bulk deleted.
+  const checkedNames = streams.filter(s => checked.has(s.name)).map(s => s.name)
+  const allChecked = streams.length > 0 && checkedNames.length === streams.length
+
+  const toggleChecked = (key: string) => setChecked(prev => {
+    const next = new Set(prev)
+    if (!next.delete(key)) next.add(key)
+    return next
+  })
+
+  const handleBulkDone = (deleted: number) => {
+    setChecked(new Set())
+    // Step back if the deletion emptied the last page.
+    const newOffset = offset > 0 && offset >= total - deleted ? Math.max(0, offset - limit) : offset
+    setOffset(newOffset)
+    loadPaginatedStreams(search, newOffset)
+  }
 
   return (
     <div className="animate-fade-in" style={{ height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
@@ -132,6 +155,15 @@ export function StreamsView() {
             </div>
           </div>
 
+          <BulkDeleteBar
+            noun="stream"
+            names={checkedNames}
+            warning="All of their messages and consumers will be permanently removed."
+            onDelete={() => api.deleteStreams(session?.connectionId || '', checkedNames)}
+            onDone={handleBulkDone}
+            onClear={() => setChecked(new Set())}
+          />
+
           {/* Grid */}
           <div style={{ flex: 1, overflow: 'auto', padding: '0 28px 20px' }}>
             {(loading || !paginatedData) && streams.length === 0 ? (
@@ -147,6 +179,14 @@ export function StreamsView() {
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px' }}>
                 <thead>
                   <tr>
+                    <th style={{ padding: '8px 0 8px 12px', width: '26px', borderBottom: '1px solid var(--border)' }}>
+                      <SelectCheckbox
+                        checked={allChecked}
+                        indeterminate={checkedNames.length > 0 && !allChecked}
+                        onChange={() => setChecked(allChecked ? new Set() : new Set(streams.map(s => s.name)))}
+                        label="Select all streams on this page"
+                      />
+                    </th>
                     {['Stream', 'Subjects', 'Storage', 'Replicas', 'Messages', 'Size', 'Consumers', 'Limits', ''].map(h => (
                       <ColHead key={h} label={h} />
                     ))}
@@ -158,6 +198,8 @@ export function StreamsView() {
                       key={stream.name}
                       stream={stream}
                       connectionId={session?.connectionId || ''}
+                      checked={checked.has(stream.name)}
+                      onToggleChecked={() => toggleChecked(stream.name)}
                       onSelect={() => setSelected(stream)}
                       onDeleted={() => loadPaginatedStreams(search, offset)}
                       onEdit={() => setAdmin({ tab: 'manage', edit: stream.name })}
@@ -238,7 +280,7 @@ function StreamGridSkeleton() {
       <tbody>
         {[...Array(6)].map((_, i) => (
           <tr key={i} style={{ borderBottom: '1px solid var(--border-subtle)', opacity: 0.5 }}>
-            {[...Array(9)].map((_, j) => (
+            {[...Array(10)].map((_, j) => (
               <td key={j} style={{ padding: '14px 12px' }}>
                 <div style={{ height: '12px', background: 'var(--border)', borderRadius: '3px', width: j === 0 ? '120px' : '60px', animation: 'pulse 1.5s ease infinite' }} />
               </td>
@@ -250,8 +292,8 @@ function StreamGridSkeleton() {
   )
 }
 
-function StreamGridRow({ stream, connectionId, onSelect, onDeleted, onEdit }: {
-  stream: StreamInfo; connectionId: string;
+function StreamGridRow({ stream, connectionId, checked, onToggleChecked, onSelect, onDeleted, onEdit }: {
+  stream: StreamInfo; connectionId: string; checked: boolean; onToggleChecked: () => void;
   onSelect: () => void; onDeleted: () => void; onEdit: () => void;
 }) {
   const [hover, setHover] = useState(false)
@@ -309,10 +351,13 @@ function StreamGridRow({ stream, connectionId, onSelect, onDeleted, onEdit }: {
         onMouseLeave={() => { setHover(false); setConfirmDelete(false) }}
         style={{
           borderBottom: '1px solid var(--border-subtle)',
-          background: hover ? 'var(--bg-elevated)' : 'transparent',
+          background: hover || checked ? 'var(--bg-elevated)' : 'transparent',
           cursor: 'pointer', transition: 'background 0.1s',
         }}
       >
+        <td style={{ padding: '12px 0 12px 12px', width: '26px' }} onClick={e => e.stopPropagation()}>
+          <SelectCheckbox checked={checked} onChange={onToggleChecked} label={`Select stream ${stream.name}`} />
+        </td>
         {/* Stream name */}
         <td style={{ padding: '12px 12px', textAlign: 'center' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -398,7 +443,7 @@ function StreamGridRow({ stream, connectionId, onSelect, onDeleted, onEdit }: {
       </tr>
       {error && (
         <tr style={{ borderBottom: '1px solid var(--border-subtle)' }}>
-          <td colSpan={9} style={{ padding: '6px 12px', color: 'var(--red)', fontSize: '11px', background: 'rgba(239,68,68,0.06)' }}>{error}</td>
+          <td colSpan={10} style={{ padding: '6px 12px', color: 'var(--red)', fontSize: '11px', background: 'rgba(239,68,68,0.06)' }}>{error}</td>
         </tr>
       )}
     </>

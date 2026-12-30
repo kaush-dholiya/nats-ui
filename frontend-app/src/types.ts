@@ -167,3 +167,8 @@ export interface ConsumerConfigRequest {
 // Encoding applied to a publish/request payload. "protobuf" encodes the JSON
 // object schemalessly: keys become field numbers 1, 2, 3… in the order written.
 export type PayloadFormat = 'text' | 'protobuf'
+
+export interface BulkDeleteResult {
+  deleted: number
+  failed: { name: string; error: string }[]
+}

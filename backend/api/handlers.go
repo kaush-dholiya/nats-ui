@@ -40,6 +40,7 @@ func (h *Handler) RegisterRoutes(app *fiber.App) {
 	// NATS operations
 	api.Get("/connections/:id/streams", h.getStreamsHandler)
 	api.Get("/connections/:id/consumers", h.getConsumersHandler)
+	api.Post("/connections/:id/consumers/bulk-delete", h.bulkDeleteConsumers)
 	api.Post("/connections/:id/kv", h.createKVBucketHandler)
 	api.Get("/connections/:id/kv", h.getKVBucketsHandler)
 	api.Get("/connections/:id/kv/:bucket", h.getKVEntriesHandler)
@@ -48,6 +49,7 @@ func (h *Handler) RegisterRoutes(app *fiber.App) {
 	api.Delete("/connections/:id/kv/:bucket/:key", h.deleteKVHandler)
 	api.Delete("/connections/:id/kv/:bucket", h.deleteKVBucketHandler)
 	api.Post("/connections/:id/streams", h.createStream)
+	api.Post("/connections/:id/streams/bulk-delete", h.bulkDeleteStreams)
 	api.Get("/connections/:id/streams/:stream", h.getStreamInfo)
 	api.Delete("/connections/:id/streams/:stream", h.deleteStream)
 	api.Post("/connections/:id/streams/:stream/purge", h.purgeStream)
@@ -284,6 +286,21 @@ func (h *Handler) deleteStream(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"status": "deleted"})
 }
 
+func (h *Handler) bulkDeleteStreams(c *fiber.Ctx) error {
+	var req models.BulkDeleteStreamsRequest
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(400).JSON(fiber.Map{"error": err.Error()})
+	}
+	if len(req.Streams) == 0 {
+		return c.Status(400).JSON(fiber.Map{"error": "streams is required"})
+	}
+	result, err := h.bridge.DeleteStreams(c.Params("id"), req.Streams)
+	if err != nil {
+		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(result)
+}
+
 func (h *Handler) purgeStream(c *fiber.Ctx) error {
 	if err := h.bridge.PurgeStream(c.Params("id"), c.Params("stream")); err != nil {
 		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
@@ -345,6 +362,21 @@ func (h *Handler) deleteConsumer(c *fiber.Ctx) error {
 		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
 	}
 	return c.JSON(fiber.Map{"status": "deleted"})
+}
+
+func (h *Handler) bulkDeleteConsumers(c *fiber.Ctx) error {
+	var req models.BulkDeleteConsumersRequest
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(400).JSON(fiber.Map{"error": err.Error()})
+	}
+	if len(req.Consumers) == 0 {
+		return c.Status(400).JSON(fiber.Map{"error": "consumers is required"})
+	}
+	result, err := h.bridge.DeleteConsumers(c.Params("id"), req.Consumers)
+	if err != nil {
+		return c.Status(500).JSON(fiber.Map{"error": err.Error()})
+	}
+	return c.JSON(result)
 }
 
 func (h *Handler) pauseConsumer(c *fiber.Ctx) error {

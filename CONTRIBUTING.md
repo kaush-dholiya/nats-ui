@@ -86,11 +86,11 @@ Enhancement suggestions are tracked as GitHub issues. When creating an enhanceme
 Currently, the project does not have extensive test coverage. We encourage contributors to add tests for new features:
 
 ```bash
-# Backend tests (when available)
+# Backend tests (start an in-process NATS server; Docker is not needed)
 cd backend
 go test ./...
 
-# Frontend tests (when available)
+# Frontend tests
 cd frontend-app
 npm test
 ```

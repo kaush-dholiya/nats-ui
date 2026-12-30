@@ -1,4 +1,4 @@
-import type { Connection, ServerInfo, StreamInfo, StreamConfigRequest, StreamFullConfig, ContentFilter, MessageEnvelope, HealthInfo, ConsumerConfigRequest, PayloadFormat } from '../types'
+import type { Connection, ServerInfo, StreamInfo, StreamConfigRequest, StreamFullConfig, ContentFilter, MessageEnvelope, HealthInfo, ConsumerConfigRequest, PayloadFormat, BulkDeleteResult } from '../types'
 
 const BASE = '/api'
 let globalTimeout = 30
@@ -65,6 +65,8 @@ export const api = {
     req<void>(`/connections/${id}/streams/${stream}`, { method: 'PUT', body: JSON.stringify(config) }),
   deleteStream: (id: string, stream: string) =>
     req<void>(`/connections/${id}/streams/${stream}`, { method: 'DELETE' }),
+  deleteStreams: (id: string, streams: string[]) =>
+    req<BulkDeleteResult>(`/connections/${id}/streams/bulk-delete`, { method: 'POST', body: JSON.stringify({ streams }) }, 120),
   purgeStream: (id: string, stream: string) =>
     req<void>(`/connections/${id}/streams/${stream}/purge`, { method: 'POST' }),
   getStreamMessages: (id: string, stream: string, limit: number, contentFilter?: ContentFilter, subjectFilter?: string, startSeq?: number, endSeq?: number, startTime?: number, endTime?: number) =>
@@ -100,6 +102,8 @@ export const api = {
     req<void>(`/connections/${id}/streams/${stream}/consumers/${consumer}`, { method: 'PUT', body: JSON.stringify(config) }),
   deleteConsumer: (id: string, stream: string, consumer: string) =>
     req<void>(`/connections/${id}/streams/${stream}/consumers/${consumer}`, { method: 'DELETE' }),
+  deleteConsumers: (id: string, consumers: { streamName: string; name: string }[]) =>
+    req<BulkDeleteResult>(`/connections/${id}/consumers/bulk-delete`, { method: 'POST', body: JSON.stringify({ consumers }) }, 120),
   pauseConsumer: (id: string, stream: string, consumer: string) =>
     req<void>(`/connections/${id}/streams/${stream}/consumers/${consumer}/pause`, { method: 'POST' }),
   resumeConsumer: (id: string, stream: string, consumer: string) =>

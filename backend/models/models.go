@@ -294,3 +294,31 @@ type ConsumerConfigRequest struct {
 	HeadersOnly       bool              `json:"headersOnly"`
 	Metadata          map[string]string `json:"metadata"`
 }
+
+// BulkDeleteStreamsRequest is the body of POST /streams/bulk-delete.
+type BulkDeleteStreamsRequest struct {
+	Streams []string `json:"streams"`
+}
+
+// ConsumerRef identifies a consumer within a connection.
+type ConsumerRef struct {
+	StreamName string `json:"streamName"`
+	Name       string `json:"name"`
+}
+
+// BulkDeleteConsumersRequest is the body of POST /consumers/bulk-delete.
+type BulkDeleteConsumersRequest struct {
+	Consumers []ConsumerRef `json:"consumers"`
+}
+
+// BulkDeleteFailure describes one item a bulk delete could not remove.
+type BulkDeleteFailure struct {
+	Name  string `json:"name"` // consumers are reported as "stream/consumer"
+	Error string `json:"error"`
+}
+
+// BulkDeleteResult reports a bulk delete, which may succeed only partially.
+type BulkDeleteResult struct {
+	Deleted int                 `json:"deleted"`
+	Failed  []BulkDeleteFailure `json:"failed"`
+}

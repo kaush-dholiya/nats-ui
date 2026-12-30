@@ -25,7 +25,7 @@ Filter stored stream messages by:
 ### 🛠️ Complete Stream Management
 - Create new JetStream streams
 - Edit stream subjects
-- Delete streams
+- Delete streams and consumers, individually or in bulk
 - Purge messages
 - View and manage consumers
 - Pause/resume consumer delivery
@@ -141,6 +141,10 @@ nats pub orders.update '{"id":123,"status":"shipped"}'
 Hover over any stream in the list:
 - 🗑️ **Purge** — Delete all messages
 - ❌ **Delete** — Remove the stream
+
+### Bulk Delete
+
+In the **Streams** or **Consumers** list, tick the rows to remove (or the header checkbox for the whole page) and click **Delete selected**. Items that could not be deleted are listed with the reason.
 
 ## Filter Examples
 
@@ -260,6 +264,7 @@ npm run build
 - `POST /api/connections/{id}/streams` — Create stream
 - `PUT /api/connections/{id}/streams/{stream}` — Edit stream
 - `DELETE /api/connections/{id}/streams/{stream}` — Delete stream
+- `POST /api/connections/{id}/streams/bulk-delete` — Delete several streams (`{"streams": ["A", "B"]}`)
 - `POST /api/connections/{id}/streams/{stream}/purge` — Purge stream
 
 ### Stream Messages
@@ -269,6 +274,7 @@ npm run build
 - `GET /api/connections/{id}/streams/{stream}/consumers` — List consumers
 - `POST /api/connections/{id}/streams/{stream}/consumers` — Create consumer
 - `DELETE /api/connections/{id}/streams/{stream}/consumers/{consumer}` — Delete consumer
+- `POST /api/connections/{id}/consumers/bulk-delete` — Delete several consumers (`{"consumers": [{"streamName": "A", "name": "c1"}]}`)
 - `POST /api/connections/{id}/streams/{stream}/consumers/{consumer}/pause` — Pause
 - `POST /api/connections/{id}/streams/{stream}/consumers/{consumer}/resume` — Resume
 

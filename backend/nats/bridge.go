@@ -26,6 +26,9 @@ const incompleteRetryDelay = 3 * time.Second
 // natsCallWait bounds each individual JetStream list API request.
 const natsCallWait = 10 * time.Second
 
+// bulkDeleteWorkers caps concurrent JetStream API calls during a bulk delete.
+const bulkDeleteWorkers = 8
+
 // cacheEntry is a stale-while-revalidate cache slot. Once populated, reads are
 // always served instantly from memory; when older than the TTL a single
 // background refresh is started (coalesced across callers). Only a cold or
@@ -733,6 +736,32 @@ func (b *Bridge) GetStreamsPaginated(connectionID string, offset, limit int, sea
 	}, nil
 }
 
+// consumersOfStreamNamed fetches, directly from NATS, the consumers of any
+// stream whose name equals nameLower ignoring case. The cached consumer list can
+// lag behind or be incomplete, so a search for a full stream name does not rely
+// on it. The returned set holds the streams that were fetched successfully.
+func (b *Bridge) consumersOfStreamNamed(ac *ActiveConnection, nameLower string) ([]models.ConsumerInfo, map[string]bool) {
+	found := []models.ConsumerInfo{}
+	fetched := make(map[string]bool)
+	streams, err := b.getAllStreamsCached(ac)
+	if err != nil {
+		return found, fetched
+	}
+	for _, s := range streams {
+		if strings.ToLower(s.Name) != nameLower {
+			continue
+		}
+		consumers, ok := fetchConsumersForStream(ac, s.Name, natsCallWait)
+		if !ok {
+			continue // fall back to the cached list for this stream
+		}
+		sort.Slice(consumers, func(i, j int) bool { return consumers[i].Name < consumers[j].Name })
+		found = append(found, consumers...)
+		fetched[s.Name] = true
+	}
+	return found, fetched
+}
+
 // GetConsumersPaginated fetches all consumers across all streams with pagination and filtering
 func (b *Bridge) GetConsumersPaginated(connectionID string, offset, limit int, searchFilter string) (*models.PaginatedConsumers, error) {
 	b.mu.RLock()
@@ -755,7 +784,7 @@ func (b *Bridge) GetConsumersPaginated(connectionID string, offset, limit int, s
 		limit = 50
 	}
 
-	searchLower := strings.ToLower(searchFilter)
+	searchLower := strings.ToLower(strings.TrimSpace(searchFilter))
 
 	warm := ensureWarm(&ac.cache.mu, &ac.cache.consumers, b.timeoutConfig.ListCacheTTL, b.consumersFetcher(ac))
 	log.Printf("consumers page: cache_warm=%v offset=%d search=%q", warm, offset, searchLower)
@@ -771,8 +800,12 @@ func (b *Bridge) GetConsumersPaginated(connectionID string, offset, limit int, s
 	}
 	filtered := allConsumers
 	if searchLower != "" {
-		filtered = make([]models.ConsumerInfo, 0, len(allConsumers))
+		var live map[string]bool
+		filtered, live = b.consumersOfStreamNamed(ac, searchLower)
 		for _, ci := range allConsumers {
+			if live[ci.StreamName] {
+				continue // already included from the live lookup
+			}
 			if strings.Contains(strings.ToLower(ci.Name), searchLower) ||
 				strings.Contains(strings.ToLower(ci.StreamName), searchLower) ||
 				strings.Contains(strings.ToLower(ci.FilterSubject), searchLower) {
@@ -1496,6 +1529,67 @@ func (b *Bridge) DeleteStream(connectionID, streamName string) error {
 		ac.cache.invalidate()
 	}
 	return err
+}
+
+// DeleteStreams deletes several streams, continuing past individual failures.
+func (b *Bridge) DeleteStreams(connectionID string, names []string) (*models.BulkDeleteResult, error) {
+	return b.bulkDelete(connectionID, names, func(js gonats.JetStreamContext, i int) error {
+		return js.DeleteStream(names[i])
+	})
+}
+
+// DeleteConsumers deletes several consumers, possibly from different streams,
+// continuing past individual failures.
+func (b *Bridge) DeleteConsumers(connectionID string, refs []models.ConsumerRef) (*models.BulkDeleteResult, error) {
+	labels := make([]string, len(refs))
+	for i, ref := range refs {
+		labels[i] = ref.StreamName + "/" + ref.Name
+	}
+	return b.bulkDelete(connectionID, labels, func(js gonats.JetStreamContext, i int) error {
+		return js.DeleteConsumer(refs[i].StreamName, refs[i].Name)
+	})
+}
+
+// bulkDelete calls del once per label with bounded concurrency and collects
+// failures in input order. The list cache is invalidated once at the end, even
+// if every call failed, since a timed-out delete may still have been applied.
+func (b *Bridge) bulkDelete(connectionID string, labels []string, del func(js gonats.JetStreamContext, i int) error) (*models.BulkDeleteResult, error) {
+	b.mu.RLock()
+	ac, ok := b.connections[connectionID]
+	b.mu.RUnlock()
+
+	if !ok {
+		return nil, fmt.Errorf("not connected")
+	}
+
+	if ac.JS == nil {
+		return nil, fmt.Errorf("JetStream not available")
+	}
+
+	errs := make([]error, len(labels))
+	sem := make(chan struct{}, bulkDeleteWorkers)
+	var wg sync.WaitGroup
+	for i := range labels {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(i int) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			errs[i] = del(ac.JS, i)
+		}(i)
+	}
+	wg.Wait()
+	ac.cache.invalidate()
+
+	result := &models.BulkDeleteResult{Failed: []models.BulkDeleteFailure{}}
+	for i, err := range errs {
+		if err != nil {
+			result.Failed = append(result.Failed, models.BulkDeleteFailure{Name: labels[i], Error: err.Error()})
+		} else {
+			result.Deleted++
+		}
+	}
+	return result, nil
 }
 
 func (b *Bridge) PurgeStream(connectionID, streamName string) error {
